@@ -43,11 +43,19 @@ brayer = { git = "https://github.com/Snowyyyyyy1/brayer.git", tag = "v0.1.0" }
 Every command writes a single machine-readable JSON object to stdout (`{"command", "ok", "exit_code", ...}`) and human-readable progress to stderr. Pass `-q` to silence stderr.
 
 ```bash
-# Check config, runtime libraries, ONNX models, and fonts
-brayer doctor
+# Render pages 1-3 to PNG at 150 DPI (offline, zero models or API keys)
+brayer render paper.pdf --pages 1-3 --dpi 150 --out ./pages
+
+# Extract structured headings, paragraphs, and tables as Markdown or JSON (offline)
+brayer extract paper.pdf --format markdown --out paper.md
+brayer extract paper.pdf --format markdown --raw
+brayer extract paper.pdf --format json
 
 # Inspect page count and native vs. OCR routing without translating
 brayer inspect paper.pdf
+
+# Check config, runtime libraries, ONNX models, and fonts (for OCR / translation)
+brayer doctor
 
 # Translate pages 1-5 into a bilingual PDF
 brayer translate paper.pdf --pages 1-5 --out ./out
@@ -74,6 +82,7 @@ Exit codes: `0` success, `1` environment/config error (`brayer doctor`), `2` job
 ## Using as a Rust library
 
 ```rust
+use brayer::extract;
 use brayer::pdf::Document;
 use brayer::render;
 
@@ -84,9 +93,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let page = render::render_page_png(&doc, 0, 150.0)?;
     std::fs::write("page-1.png", &page.png)?;
 
-    // Extract structured blocks, lines, spans, and characters
-    let pages = brayer::rawdict_pages("paper.pdf")?;
-    println!("Extracted {} pages", pages.len());
+    // Extract structured headings, paragraphs, and tables as Markdown
+    let extracted = extract::extract_document(&doc, None);
+    println!("{}", extracted.to_markdown());
     Ok(())
 }
 ```
@@ -110,6 +119,7 @@ src/
 ├── render/        tiny-skia rasterizer (color spaces, functions, shadings, JPX/JBIG2/CCITT, glyphs)
 ├── vision/        Dynamic ONNX Runtime loader, image ops, layout detector, PP-OCRv6 pipeline
 ├── engine/        Translation orchestrator, adaptive QPS scheduler, text/OCR reflow, quality gate, CLI/server
+├── extract.rs     Structured PDF-to-Markdown / plain text / JSON extractor (reading order, headings, tables)
 ├── interp.rs      Content-stream interpreter and glyph tracer
 ├── stext.rs       Geometric line and paragraph segmentation
 ├── rawdict.rs     Structured block/line/span/char extraction and texttrace JSON
@@ -125,7 +135,7 @@ src/
 The Rust toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml).
 
 ```bash
-# Run all 337 unit and integration tests (offline, no models or API keys needed)
+# Run all unit and integration tests (offline, no models or API keys needed)
 cargo test --locked
 
 # Check all binaries and test targets

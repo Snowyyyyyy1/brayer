@@ -25,7 +25,10 @@ description: Translate PDFs into mono or bilingual PDFs with the brayer command 
 ## Workflow
 
 1. **New machine, or anything failed with exit 1:** run `brayer doctor`. Each item in `checks` has `ok`, `blocking`, `detail` and, when it failed, a `fix`. The translation model and API key live in `~/.config/pdf2zh/config.v3.toml`. The desktop app's settings page writes that file. Never print or ask for the key in chat.
-2. **Unknown PDF:** run `brayer inspect file.pdf`. You get the page count and `routes`: which pages use the native text layout engine (`native`) and which need OCR (`ocr`, scanned pages). A long document or many `ocr` pages means a long run, so tell the user before you start.
+2. **Unknown PDF (offline, zero models/keys):**
+   - Run `brayer inspect file.pdf` for page count and `routes` (`native` vs `ocr` scanned pages).
+   - Run `brayer render file.pdf --pages 1-3 --dpi 150 --out DIR` to render pages to PNG.
+   - Run `brayer extract file.pdf --format markdown` (or `--format json`, `--out FILE`, `--raw`) to extract structured headings, paragraphs, and tables.
 3. **Translate:** run `brayer translate file.pdf --out DIR`. The result's `deliverable` is the absolute path of the bilingual PDF. `report` holds the gate's numbers (`pages`, `judged_pages`, `bad_pages`, `repair_rounds`). Useful options:
    - `--pages 1-5,9` translates only those pages. The other pages stay in the original.
    - `--ignore-cache` asks the model again instead of reusing earlier answers. Use it after a config or model change.

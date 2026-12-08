@@ -1,4 +1,4 @@
-//! [INPUT]: depends on `clap`, `serde_json`, `tokio`, `crate::{interp, metrics, pdf, rawdict}`, and `crate::engine::{assets, config, document, errors, pdf_ops, protocol, server, upstream_data}`
+//! [INPUT]: depends on `clap`, `serde_json`, `tokio`, `crate::{extract, interp, metrics, pdf, rawdict, render}`, and `crate::engine::{assets, config, document, errors, pdf_ops, protocol, server, upstream_data}`
 //! [OUTPUT]: exports `PROG`, `EXIT_CODES`, `main_entry`, and `run_with_args`
 //! [POS]: unified CLI and `--server` entry point for the standalone `brayer` native binary inside `engine/`
 //! [PROTOCOL]: Update this header on change, then check ../../README.md
@@ -26,7 +26,7 @@ use crate::engine::server;
 use crate::engine::shared;
 use crate::engine::upstream_data;
 use crate::pdf::{Document, Object, ObjectId, PdfError};
-use crate::{interp, metrics, rawdict};
+use crate::{extract, interp, metrics, rawdict, render};
 
 // ============================================================================
 // Constants & Exit Code Contract
@@ -64,7 +64,7 @@ const ENVIRONMENT_ERRORS: &[&str] = &[
 #[derive(Debug, Parser)]
 #[command(
     name = PROG,
-    about = "Translate PDFs into bilingual Chinese PDFs, with a quality gate.",
+    about = "Pure-Rust PDF engine: render, extract, inspect, translate, and verify PDFs.",
     disable_version_flag = true
 )]
 struct Cli {
@@ -161,6 +161,48 @@ enum Commands {
         /// Reject above this share of untranslated pages.
         #[arg(long = "max-bad-ratio", default_value_t = pdf_ops::MAX_BAD_RATIO)]
         max_bad_ratio: f64,
+        /// Nothing on stderr.
+        #[arg(short, long)]
+        quiet: bool,
+    },
+
+    /// Render PDF pages to PNG images (offline, pure Rust, zero external dependencies).
+    Render {
+        /// The source PDF.
+        file: String,
+        /// Only these pages, e.g. 1-5,9 (default: all pages).
+        #[arg(long)]
+        pages: Option<String>,
+        /// Target resolution in DPI (10..=1200).
+        #[arg(long, default_value_t = 150.0)]
+        dpi: f32,
+        /// Output directory for PNG files (default: current directory).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Filename prefix (default: input PDF stem).
+        #[arg(long)]
+        prefix: Option<String>,
+        /// Nothing on stderr.
+        #[arg(short, long)]
+        quiet: bool,
+    },
+
+    /// Extract structured text, headings, and tables from a PDF as Markdown, plain text, or JSON.
+    Extract {
+        /// The source PDF.
+        file: String,
+        /// Only these pages, e.g. 1-5,9 (default: all pages).
+        #[arg(long)]
+        pages: Option<String>,
+        /// Output format: markdown, text, or json.
+        #[arg(long, default_value = "markdown")]
+        format: String,
+        /// Write extracted content to this file (stdout still emits a JSON summary).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Write raw markdown/text directly to stdout instead of wrapping in JSON.
+        #[arg(long)]
+        raw: bool,
         /// Nothing on stderr.
         #[arg(short, long)]
         quiet: bool,
@@ -449,6 +491,8 @@ where
     let (cmd_name, events, quiet, file_arg) = match &command {
         Commands::Translate { file, events, quiet, .. } => ("translate", *events, *quiet, Some(file.as_str())),
         Commands::Check { file, quiet, .. } => ("check", false, *quiet, Some(file.as_str())),
+        Commands::Render { file, quiet, .. } => ("render", false, *quiet, Some(file.as_str())),
+        Commands::Extract { file, quiet, .. } => ("extract", false, *quiet, Some(file.as_str())),
         Commands::Inspect { file, quiet, .. } => ("inspect", false, *quiet, Some(file.as_str())),
         Commands::Paragraphs { file, quiet, .. } => ("paragraphs", false, *quiet, Some(file.as_str())),
         Commands::Revise { file, events, quiet, .. } => ("revise", *events, *quiet, Some(file.as_str())),
@@ -503,6 +547,22 @@ where
             max_bad_ratio,
             ..
         } => cmd_check(&file, pages, max_bad_ratio, &out),
+        Commands::Render {
+            file,
+            pages,
+            dpi,
+            out: out_dir,
+            prefix,
+            ..
+        } => cmd_render(&file, pages, dpi, out_dir, prefix, &out),
+        Commands::Extract {
+            file,
+            pages,
+            format,
+            out: out_file,
+            raw,
+            ..
+        } => cmd_extract(&file, pages, &format, out_file, raw, &out),
         Commands::Inspect { file, pages, .. } => cmd_inspect(&file, pages, &out),
         Commands::Paragraphs {
             file,
@@ -887,6 +947,306 @@ fn cmd_paragraphs(file: &str, page: usize, work_dir: Option<PathBuf>, out: &Outp
     out.say(&format!("page {page}: {engine}, {count} paragraph(s)"));
     let payload = found.as_object().cloned().unwrap_or_default();
     out.result("paragraphs", payload, 0)
+}
+
+fn cmd_render(
+    file: &str,
+    pages: Option<String>,
+    dpi: f32,
+    out_dir: Option<PathBuf>,
+    prefix: Option<String>,
+    out: &Output,
+) -> i32 {
+    if !dpi.is_finite() || !(10.0..=1200.0).contains(&dpi) {
+        return out.error_result(
+            "render",
+            "UsageError",
+            &format!("--dpi must be between 10 and 1200 (got {dpi})"),
+            None,
+            64,
+        );
+    }
+
+    let pdf = resolve_cli_path(Path::new(file));
+    let doc = match Document::load(&pdf) {
+        Ok(d) => d,
+        Err(PdfError::Encrypted(_)) => {
+            return out.error_result(
+                "render",
+                "EncryptedPDF",
+                "the PDF is password-protected",
+                None,
+                2,
+            );
+        }
+        Err(err) => return handle_cli_error("render", BridgeError::from(err), out),
+    };
+
+    let total = doc.get_pages().len();
+    if total == 0 {
+        return out.error_result("render", "PdfError", "the PDF has no pages", None, 2);
+    }
+
+    let wanted = if let Some(ref spec) = pages {
+        match pdf_ops::parse_pages(spec, total) {
+            Ok(w) => w,
+            Err(err) => return handle_cli_error("render", err, out),
+        }
+    } else {
+        (1..=total).collect()
+    };
+
+    let dest_dir = out_dir
+        .map(|p| expand_user(&p))
+        .unwrap_or_else(|| PathBuf::from("."));
+    if let Err(err) = fs::create_dir_all(&dest_dir) {
+        return out.error_result(
+            "render",
+            "IoError",
+            &format!("failed to create output directory {}: {err}", dest_dir.display()),
+            None,
+            2,
+        );
+    }
+    let dest_dir = fs::canonicalize(&dest_dir).unwrap_or_else(|_| document::absolute_path(&dest_dir));
+
+    let stem = prefix.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        pdf.file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("page")
+            .to_string()
+    });
+    let pad = total.to_string().len();
+
+    let render_one = |page_num: usize,
+                      font_cache: &mut render::glyph::RenderFontCache|
+     -> Result<Value, String> {
+        let rendered = render::render_page_png_with_cache(&doc, page_num - 1, dpi, font_cache)
+            .map_err(|e| format!("page {page_num}: {e}"))?;
+        let filename = format!("{stem}-p{page_num:0pad$}.png");
+        let target = dest_dir.join(&filename);
+        fs::write(&target, &rendered.png)
+            .map_err(|e| format!("failed to write {}: {e}", target.display()))?;
+        Ok(json!({
+            "page": page_num,
+            "path": target.to_string_lossy(),
+            "width": rendered.width,
+            "height": rendered.height,
+            "bytes": rendered.png.len(),
+        }))
+    };
+
+    let mut files: Vec<Value> = Vec::with_capacity(wanted.len());
+    if wanted.len() < 2 {
+        let mut cache = render::glyph::RenderFontCache::new();
+        for &page_num in &wanted {
+            match render_one(page_num, &mut cache) {
+                Ok(entry) => files.push(entry),
+                Err(msg) => return out.error_result("render", "RenderError", &msg, None, 2),
+            }
+        }
+    } else {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(2, 8)
+            .min(wanted.len());
+        let chunk_size = wanted.len().div_ceil(workers);
+        let mut results: Vec<Result<Vec<Value>, String>> = Vec::with_capacity(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = wanted
+                .chunks(chunk_size)
+                .map(|slice| {
+                    scope.spawn(move || {
+                        let mut cache = render::glyph::RenderFontCache::new();
+                        let mut part = Vec::with_capacity(slice.len());
+                        for &page_num in slice {
+                            part.push(render_one(page_num, &mut cache)?);
+                        }
+                        Ok(part)
+                    })
+                })
+                .collect();
+            for handle in handles {
+                match handle.join() {
+                    Ok(res) => results.push(res),
+                    Err(_) => results.push(Err("render worker panicked".to_string())),
+                }
+            }
+        });
+        for res in results {
+            match res {
+                Ok(part) => files.extend(part),
+                Err(msg) => return out.error_result("render", "RenderError", &msg, None, 2),
+            }
+        }
+    }
+
+    out.say(&format!(
+        "rendered {} page(s) at {dpi:.0} dpi -> {}",
+        files.len(),
+        dest_dir.display()
+    ));
+
+    let mut payload = Map::new();
+    payload.insert("file".to_string(), json!(pdf.to_string_lossy()));
+    payload.insert("out_dir".to_string(), json!(dest_dir.to_string_lossy()));
+    payload.insert("dpi".to_string(), json!(dpi));
+    payload.insert("total_pages".to_string(), json!(total));
+    payload.insert("rendered".to_string(), json!(files.len()));
+    payload.insert("files".to_string(), Value::Array(files));
+    out.result("render", payload, 0)
+}
+
+fn cmd_extract(
+    file: &str,
+    pages: Option<String>,
+    format: &str,
+    out_file: Option<PathBuf>,
+    raw: bool,
+    out: &Output,
+) -> i32 {
+    let fmt = match format.to_ascii_lowercase().as_str() {
+        "markdown" | "md" => "markdown",
+        "text" | "txt" => "text",
+        "json" => "json",
+        other => {
+            return out.error_result(
+                "extract",
+                "UsageError",
+                &format!("unknown --format '{other}' (expected markdown, text, or json)"),
+                None,
+                64,
+            );
+        }
+    };
+
+    let pdf = resolve_cli_path(Path::new(file));
+    let doc = match Document::load(&pdf) {
+        Ok(d) => d,
+        Err(PdfError::Encrypted(_)) => {
+            return out.error_result(
+                "extract",
+                "EncryptedPDF",
+                "the PDF is password-protected",
+                None,
+                2,
+            );
+        }
+        Err(err) => return handle_cli_error("extract", BridgeError::from(err), out),
+    };
+
+    let total = doc.get_pages().len();
+    let wanted = if let Some(ref spec) = pages {
+        match pdf_ops::parse_pages(spec, total) {
+            Ok(w) => Some(w),
+            Err(err) => return handle_cli_error("extract", err, out),
+        }
+    } else {
+        None
+    };
+
+    let extracted = extract::extract_document(&doc, wanted.as_deref());
+    let table_count: usize = extracted.pages.iter().map(|p| p.tables.len()).sum();
+
+    if let Some(target_raw) = out_file {
+        let target = expand_user(&target_raw);
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = fs::create_dir_all(parent)
+        {
+            return out.error_result(
+                "extract",
+                "IoError",
+                &format!("failed to create directory {}: {err}", parent.display()),
+                None,
+                2,
+            );
+        }
+        let content = match fmt {
+            "markdown" => extracted.to_markdown(),
+            "text" => extracted.to_text(),
+            "json" => match serde_json::to_string_pretty(&extracted) {
+                Ok(s) => s,
+                Err(err) => {
+                    return out.error_result(
+                        "extract",
+                        "InternalError",
+                        &format!("failed to serialize JSON: {err}"),
+                        None,
+                        2,
+                    );
+                }
+            },
+            _ => unreachable!(),
+        };
+        if let Err(err) = fs::write(&target, &content) {
+            return out.error_result(
+                "extract",
+                "IoError",
+                &format!("failed to write {}: {err}", target.display()),
+                None,
+                2,
+            );
+        }
+        let abs_target = fs::canonicalize(&target).unwrap_or_else(|_| document::absolute_path(&target));
+        out.say(&format!(
+            "extracted {} page(s) ({fmt}, {table_count} table(s)) -> {}",
+            extracted.pages.len(),
+            abs_target.display()
+        ));
+        let mut payload = Map::new();
+        payload.insert("file".to_string(), json!(pdf.to_string_lossy()));
+        payload.insert("format".to_string(), json!(fmt));
+        payload.insert("output".to_string(), json!(abs_target.to_string_lossy()));
+        payload.insert("total_pages".to_string(), json!(extracted.page_count));
+        payload.insert("extracted_pages".to_string(), json!(extracted.pages.len()));
+        payload.insert("tables".to_string(), json!(table_count));
+        payload.insert("chars".to_string(), json!(content.chars().count()));
+        return out.result("extract", payload, 0);
+    }
+
+    if raw && fmt != "json" {
+        let content = if fmt == "markdown" {
+            extracted.to_markdown()
+        } else {
+            extracted.to_text()
+        };
+        out.say(&format!(
+            "extracted {} page(s) ({fmt}, {table_count} table(s))",
+            extracted.pages.len()
+        ));
+        out.writer.write_raw(&content);
+        return 0;
+    }
+
+    out.say(&format!(
+        "extracted {} page(s) ({fmt}, {table_count} table(s))",
+        extracted.pages.len()
+    ));
+    let mut payload = Map::new();
+    payload.insert("file".to_string(), json!(pdf.to_string_lossy()));
+    payload.insert("format".to_string(), json!(fmt));
+    payload.insert("total_pages".to_string(), json!(extracted.page_count));
+    payload.insert("extracted_pages".to_string(), json!(extracted.pages.len()));
+    payload.insert("tables".to_string(), json!(table_count));
+    match fmt {
+        "markdown" => {
+            payload.insert("markdown".to_string(), json!(extracted.to_markdown()));
+        }
+        "text" => {
+            payload.insert("text".to_string(), json!(extracted.to_text()));
+        }
+        "json" => {
+            payload.insert(
+                "pages".to_string(),
+                serde_json::to_value(&extracted.pages).unwrap_or(Value::Array(Vec::new())),
+            );
+        }
+        _ => unreachable!(),
+    }
+    out.result("extract", payload, 0)
 }
 
 fn cmd_inspect(file: &str, pages: Option<String>, out: &Output) -> i32 {
@@ -1357,6 +1717,8 @@ mod tests {
         for expected in [
             "translate",
             "check",
+            "render",
+            "extract",
             "inspect",
             "paragraphs",
             "revise",
@@ -1455,5 +1817,103 @@ mod tests {
         assert_eq!(code, 1);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0]["error"]["error_type"], "UnsupportedTargetError");
+    }
+
+    #[test]
+    fn cli_render_and_extract_real_fixtures() {
+        let root = crate_root();
+        let sample = root.join("tests/fixtures/sample.pdf");
+        let scan = root.join("tests/fixtures/sample-scan.pdf");
+
+        // 1. render: writes valid PNGs to isolated temp dir
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let out_dir = std::env::temp_dir().join(format!(
+            "brayer_cli_render_test_{}_{nonce}",
+            std::process::id()
+        ));
+        let (code, lines) = run_cli(&[
+            "render",
+            scan.to_str().unwrap(),
+            "--pages",
+            "1-2",
+            "--dpi",
+            "72",
+            "--out",
+            out_dir.to_str().unwrap(),
+            "-q",
+        ]);
+        assert_eq!(code, 0);
+        assert_eq!(lines[0]["command"], "render");
+        assert_eq!(lines[0]["ok"], true);
+        assert_eq!(lines[0]["rendered"], 2);
+        let files = lines[0]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        for f in files {
+            let p = Path::new(f["path"].as_str().unwrap());
+            let bytes = fs::read(p).expect("rendered png exists");
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            assert!(f["width"].as_u64().unwrap() > 0);
+            assert!(f["height"].as_u64().unwrap() > 0);
+        }
+
+        // Invalid DPI exits 64
+        let (code, lines) = run_cli(&[
+            "render",
+            sample.to_str().unwrap(),
+            "--dpi",
+            "5",
+            "-q",
+        ]);
+        assert_eq!(code, 64);
+        assert_eq!(lines[0]["error"]["error_type"], "UsageError");
+
+        // 2. extract: markdown, text, json, and --out file write
+        let (code, lines) = run_cli(&["extract", sample.to_str().unwrap(), "-q"]);
+        assert_eq!(code, 0);
+        assert_eq!(lines[0]["command"], "extract");
+        assert_eq!(lines[0]["format"], "markdown");
+        assert!(!lines[0]["markdown"].as_str().unwrap().is_empty());
+
+        let (code, lines) = run_cli(&[
+            "extract",
+            sample.to_str().unwrap(),
+            "--format",
+            "json",
+            "-q",
+        ]);
+        assert_eq!(code, 0);
+        assert!(!lines[0]["pages"].as_array().unwrap().is_empty());
+
+        let md_out = out_dir.join("sample.md");
+        let (code, lines) = run_cli(&[
+            "extract",
+            sample.to_str().unwrap(),
+            "--format",
+            "markdown",
+            "--out",
+            md_out.to_str().unwrap(),
+            "-q",
+        ]);
+        assert_eq!(code, 0);
+        assert_eq!(lines[0]["ok"], true);
+        assert!(lines[0]["chars"].as_u64().unwrap() > 0);
+        assert!(md_out.is_file());
+        assert!(!fs::read_to_string(&md_out).unwrap().is_empty());
+
+        // Invalid --format exits 64
+        let (code, lines) = run_cli(&[
+            "extract",
+            sample.to_str().unwrap(),
+            "--format",
+            "xml",
+            "-q",
+        ]);
+        assert_eq!(code, 64);
+        assert_eq!(lines[0]["error"]["error_type"], "UsageError");
+
+        let _ = fs::remove_dir_all(&out_dir);
     }
 }

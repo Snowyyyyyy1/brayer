@@ -1,6 +1,6 @@
 //! [INPUT]: internal PDF, rendering, vision, and translation engine modules
-//! [OUTPUT]: exports `pdf`, `render`, `vision`, `engine`, and PDF analysis helpers (`traces`, `rawdict_pages`, `page_bundle`)
-//! [POS]: library root for the standalone pure-Rust `pdf2zh` engine, NDJSON bridge server, and CLI
+//! [OUTPUT]: exports `pdf`, `render`, `vision`, `engine`, `extract`, and PDF analysis helpers (`traces`, `rawdict_pages`, `page_bundle`)
+//! [POS]: library root for the standalone pure-Rust `brayer` PDF engine, NDJSON bridge server, and CLI
 //! [PROTOCOL]: Update this header on change, then check ../README.md
 
 pub mod canvas;
@@ -11,6 +11,7 @@ pub mod device;
 pub mod draw;
 mod encoding;
 pub mod engine;
+pub mod extract;
 pub mod font;
 pub mod geom;
 pub mod interp;

@@ -43,11 +43,19 @@ brayer = { git = "https://github.com/Snowyyyyyy1/brayer.git", tag = "v0.1.0" }
 所有子命令都会在 stdout 末尾输出一行结构化 JSON（`{"command", "ok", "exit_code", ...}`），人类可读进度输出到 stderr（`-q` 可静默）。
 
 ```bash
-# 检查配置、ONNX Runtime、模型与字体是否齐备
-brayer doctor
+# 将第 1-3 页以 150 DPI 离线渲染为 PNG（无需模型或 API Key）
+brayer render paper.pdf --pages 1-3 --dpi 150 --out ./pages
+
+# 离线提取标题、段落与表格为 Markdown 或 JSON
+brayer extract paper.pdf --format markdown --out paper.md
+brayer extract paper.pdf --format markdown --raw
+brayer extract paper.pdf --format json
 
 # 分析页数与每页路由（原生文字 vs 扫描 OCR），不调用翻译
 brayer inspect paper.pdf
+
+# 检查配置、ONNX Runtime、模型与字体是否齐备（OCR / 翻译时使用）
+brayer doctor
 
 # 翻译第 1-5 页并输出双语 PDF
 brayer translate paper.pdf --pages 1-5 --out ./out
@@ -74,6 +82,7 @@ brayer --server --config ~/.config/pdf2zh/config.v3.toml
 ## 作为 Rust 库调用
 
 ```rust
+use brayer::extract;
 use brayer::pdf::Document;
 use brayer::render;
 
@@ -84,9 +93,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let page = render::render_page_png(&doc, 0, 150.0)?;
     std::fs::write("page-1.png", &page.png)?;
 
-    // 提取结构化块、行、段与字符信息
-    let pages = brayer::rawdict_pages("paper.pdf")?;
-    println!("Extracted {} pages", pages.len());
+    // 提取标题、段落与表格为 Markdown
+    let extracted = extract::extract_document(&doc, None);
+    println!("{}", extracted.to_markdown());
     Ok(())
 }
 ```
@@ -110,6 +119,7 @@ src/
 ├── render/        tiny-skia 光栅化器（色彩空间、函数、渐变、JPX/JBIG2/CCITT、字形渲染）
 ├── vision/        ONNX Runtime 动态加载、纯 Rust 图像算子、版面检测与 PP-OCRv6 管线
 ├── engine/        翻译编排、自适应 QPS 调度器、原生/OCR 重排、质量门与 CLI/桥服务
+├── extract.rs     结构化 PDF 转 Markdown / 纯文本 / JSON 提取器（阅读顺序、标题与表格）
 ├── interp.rs      内容流解释器与字形轨迹提取
 ├── stext.rs       基于基线投影的几何分行与分段聚类
 ├── rawdict.rs     结构化块/行/段/字提取与 texttrace JSON 序列化
@@ -125,7 +135,7 @@ src/
 Rust 工具链版本固定在 [rust-toolchain.toml](rust-toolchain.toml)。
 
 ```bash
-# 运行全部 337 项单元与集成测试（完全离线，无需模型或 API Key）
+# 运行全部单元与集成测试（完全离线，无需模型或 API Key）
 cargo test --locked
 
 # 检查所有二进制与测试目标

@@ -240,6 +240,33 @@ impl Writer {
         }
     }
 
+    /// Writes raw UTF-8 text directly to the claimed stdout stream (used by `extract --raw`).
+    pub fn write_raw(&self, text: &str) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.broken {
+            return;
+        }
+        let needs_nl = !text.is_empty() && !text.ends_with('\n');
+        let res = guard
+            .sink
+            .write_all(text.as_bytes())
+            .and_then(|()| {
+                if needs_nl {
+                    guard.sink.write_all(b"\n")
+                } else {
+                    Ok(())
+                }
+            })
+            .and_then(|()| guard.sink.flush());
+        if let Err(err) = res {
+            guard.broken = true;
+            eprintln!("brayer: stdout stream closed ({err})");
+        }
+    }
+
     /// Alias for [`Writer::emit`], matching Python `Writer.send`.
     pub fn send(&self, event: &Value) {
         self.emit(event);
