@@ -1445,12 +1445,14 @@ mod tests {
     fn unique_temp_db(tag: &str) -> PathBuf {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "pdf2zh_translator_test_{}_{}_{}.db",
-            std::process::id(),
-            tag,
-            id
-        ))
+        std::env::temp_dir()
+            .join(format!(
+                "brayer_translator_test_{}_{}_{}",
+                std::process::id(),
+                tag,
+                id
+            ))
+            .join("cache.db")
     }
 
     struct MockResponse {
@@ -1598,9 +1600,9 @@ mod tests {
         let cache2 = TranslationCache::new(db_path.clone());
         assert_eq!(cache2.get("k1").unwrap().as_deref(), Some("更新译文"));
 
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+        if let Some(parent) = db_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 
     #[test]
@@ -1739,9 +1741,9 @@ mod tests {
             json!({"total": 150, "prompt": 120, "completion": 30, "cache_hit_prompt": 40})
         );
 
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
-        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+        if let Some(parent) = db_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 
     #[test]

@@ -1175,11 +1175,13 @@ mod tests {
     fn load_font_face_caches_and_fill_shrinks_and_draws() {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let font_path = std::env::temp_dir().join(format!(
-            "pdf2zh_typeset_test_{}_{}.ttf",
+        let dir = std::env::temp_dir().join(format!(
+            "brayer_typeset_test_{}_{}",
             std::process::id(),
             id
         ));
+        std::fs::create_dir_all(&dir).expect("create temp font dir");
+        let font_path = dir.join("test.ttf");
 
         let face_src = test_face();
         std::fs::write(&font_path, face_src.bytes().as_ref()).expect("write temp font");
@@ -1239,7 +1241,7 @@ mod tests {
         );
         assert!(bad.is_err());
 
-        let _ = std::fs::remove_file(&font_path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
