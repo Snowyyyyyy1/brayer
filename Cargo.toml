@@ -1,0 +1,58 @@
+[package]
+name = "brayer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust PDF engine: parsing, rasterization, layout analysis, OCR, glyph-level reflow, and translation."
+repository = "https://github.com/Snowyyyyyy1/brayer"
+publish = false
+
+[lib]
+name = "brayer"
+
+[[bin]]
+name = "brayer-debug"
+path = "src/main.rs"
+
+[[bin]]
+name = "brayer"
+path = "src/bin/brayer.rs"
+
+[dependencies]
+flate2 = "1.1"
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+md-5 = "0.11"
+sha2 = "0.11"
+sha3 = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+toml_edit = "0.25"
+ttf-parser = "0.25"
+subsetter = "0.2"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-30", "coreml", "directml"] }
+tiny-skia = "0.12"
+png = "0.18"
+zune-jpeg = "0.5"
+hayro-jpeg2000 = "0.5"
+hayro-ccitt = "0.5"
+hayro-jbig2 = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std", "sync", "time", "signal"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "charset", "system-proxy", "gzip", "deflate"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+icu_segmenter = "2.4"
+unicode-normalization = "0.1"
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+base64 = "0.23"
+encoding_rs = "0.8"
+csv = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

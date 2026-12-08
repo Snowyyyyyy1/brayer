@@ -1,0 +1,34 @@
+brayer — Licensing & Third-Party Notices
+========================================
+
+brayer is dual-licensed under the MIT License and the Apache License, Version 2.0
+(`MIT OR Apache-2.0`). See `LICENSE-MIT` and `LICENSE-APACHE` in this directory.
+
+Data Tables & Public Standards Included in Source (`src/tables.rs`)
+-------------------------------------------------------------------
+* Adobe Glyph List (`glyphlist.txt` and `zapfdingbats.txt`):
+  Copyright 2002-2019 Adobe (https://github.com/adobe-type-tools/agl-aglfn),
+  licensed under the BSD 3-Clause License.
+* ISO 32000-1 (PDF 1.7) Annex D Standard Encodings (`StandardEncoding`,
+  `MacRomanEncoding`, `MacExpertEncoding`, `WinAnsiEncoding`):
+  public PDF specification tables, extracted via Mozilla `pdf.js` (Apache-2.0,
+  https://github.com/mozilla/pdf.js).
+* Adobe Technical Note #5176 (CFF Specification) Appendix A Standard Strings:
+  public specification table, extracted via `fontTools` (MIT,
+  https://github.com/fonttools/fonttools).
+
+Rust Dependencies
+-----------------
+* All Cargo dependencies are permissively licensed (MIT / Apache-2.0 / BSD-3-Clause /
+  Zlib / Unicode-3.0 / Public Domain); see `Cargo.lock` for exact versions.
+
+Optional Runtime Libraries, Models & Fonts (Not Bundled in This Repository)
+---------------------------------------------------------------------------
+`brayer` loads external runtime libraries, ONNX models, and fonts dynamically from the
+user's system (`~/.cache/brayer`). None of those binary assets are distributed in this
+source repository; downstream packagers must comply with the licenses of any runtime
+assets they choose to ship:
+* ONNX Runtime (`ort` dynamic loading): MIT License (https://github.com/microsoft/onnxruntime).
+* PP-OCRv6 OCR models: Apache-2.0 (RapidOCR / PaddleOCR).
+* Source Han Sans/Serif & Noto Sans/Serif fonts: SIL OFL 1.1.
+* Optional DocLayout-YOLO weights (if loaded externally for layout detection): AGPL-3.0.

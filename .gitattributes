@@ -1,0 +1,5 @@
+# The public source archive (`git archive`, build.yml's prepare_release) leaves out the
+# design notes and private bench scripts, which name local sample PDFs.
+HANDOVER/**/*.md export-ignore
+HANDOVER/*.md export-ignore
+HANDOVER/scripts export-ignore

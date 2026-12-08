@@ -1,0 +1,37 @@
+# Engine config for the CI smoke test: a *local* OpenAI-compatible mock
+# (app/tests/mock-openai.mjs), so "really translate a page" is deterministic.
+#
+# The keyless providers are not usable here: Bing's free endpoint answers 401 from a
+# datacenter IP, which made the gate pass or fail with the runner's egress. Asserting the
+# bridge handshake alone once let a build go green while every platform failed to
+# translate (the deliverable was never produced), so the smoke test now runs a real
+# translation -- offline.
+#
+# Set the PDF2ZH_CI_CONFIG repository secret to override this with a keyed provider.
+config_file = "null"
+report_interval = 0.2
+
+openaicompatible = true
+
+[basic]
+input_files = []
+debug = false
+gui = false
+warmup = false
+
+[translation]
+min_text_length = 5
+lang_in = "en"
+lang_out = "zh-CN"
+qps = 4
+ignore_cache = false
+
+[pdf]
+watermark_output_mode = "no_watermark"
+translate_table_text = true
+
+[openaicompatible_detail]
+openai_compatible_model = "mock"
+openai_compatible_base_url = "http://127.0.0.1:8731/v1"
+openai_compatible_api_key = "ci-mock"
+openai_compatible_enable_json_mode = false

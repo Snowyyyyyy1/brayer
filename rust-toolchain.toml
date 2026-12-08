@@ -1,0 +1,4 @@
+# 1.92's macOS dylibs fail Xcode 27's dyld ("mis-aligned LINKEDIT string pool"); 1.100 is the first checked
+[toolchain]
+channel = "1.100"
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]

@@ -1,0 +1,36 @@
+% Fixture for check-native.py: prose with inline math and a display formula, set by pdflatex
+% in Computer Modern (CMMI/CMSY/CMR), the fonts real papers use. Text written for this repo.
+% Rebuild: pdflatex -interaction=nonstopmode math-page.tex (then delete .aux/.log)
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\pagestyle{empty}
+\begin{document}
+\section*{Scaled attention}
+Each query is compared with every key. The keys have dimension $d_k$, and the dot products
+grow with it, so they are divided by $\sqrt{d_k}$ before the softmax is taken. For a single
+query $q$ the weights are $\alpha_i = \exp(q \cdot k_i) / Z$, where $Z$ sums over all keys.
+Stacking the queries into a matrix $Q$ gives the whole layer at once:
+\begin{equation}
+  \mathrm{Attention}(Q, K, V) = \mathrm{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right) V
+\end{equation}
+The cost of this step is $O(n^2 \cdot d)$ for a sequence of $n$ tokens, which is why long
+inputs are cut into windows of $w \ll n$ tokens. A mapping $f: x \to y$ is learned on top.
+
+% two formulas on consecutive lines, as tight as a paper's: the clip of the upper one must
+% stop short of the prime of the lower one
+{\linespread{0.9}\selectfont\noindent
+$BA$ is subtracted from the weights when the task changes,\\
+$B'A'$ is added in its place, which takes almost no memory.\par}
+
+% lines of an algorithm, its prose in Times as in a paper set with the times package: two
+% formula rows with hats and scripts stacked under scripts stay as they are, and their glyph
+% boxes reach the line under them, which is translated
+\begin{align*}
+  \widehat{m}_t &\leftarrow m_t/(1-\beta_1^t) \\
+  \widehat{v}_t &\leftarrow v_t/(1-\beta_2^t)
+\end{align*}
+{\fontfamily{ptm}\selectfont\noindent
+$\theta_t \leftarrow \theta_{t-1} - \alpha \cdot \widehat{m}_t$ (update the parameters, a small step against $g_t^2$ scaled down)\\
+$t \leftarrow t + 1$ (count the steps)\par}
+\end{document}
